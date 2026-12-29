@@ -129,6 +129,7 @@ a.wa{display:block;text-align:center;background:#1faa53;color:#fff;border-radius
 <div class="clock" id="fclock">0.00</div>
 <div class="mute" id="fmsg">Waiting for the start…</div>
 <label class="mute"><input type="checkbox" id="test"> Test mode: detect after 2 seconds</label>
+<div class="row"><label class="mute" for="fcount">Runners in this race</label><select id="fcount"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></div>
 <div class="row"><button id="mark" disabled>Mark finish by hand</button><button id="end" disabled>End race</button></div>
 </div>
 <div class="card" id="photo" hidden>
@@ -362,13 +363,20 @@ function frame(meta){
  cols.push({t,d});if(cols.length>MAXC)cols.shift();
  const lock=$('test').checked?2000:MIN[race.dist];
  if(elapsedAt(t)<lock){if(hit)$('fmsg').textContent='Movement ignored in the first '+lock/1000+' s';return}
- if(hit){if(!busy){busy=true;addMark(t)}quiet=0}else if(busy&&++quiet>4)busy=false;
+ if(hit){if(!busy){busy=true;if(marks.length<want())addMark(t)}quiet=0}else if(busy&&++quiet>4)busy=false;
 }
+/* after the chosen number of runners the finish phone stops recording by itself */
+try{$('fcount').value=localStorage.getItem('fcount')||'1'}catch(e){}
+$('fcount').onchange=()=>{try{localStorage.setItem('fcount',$('fcount').value)}catch(e){}autoEnd()};
+const want=()=>+$('fcount').value;
+let endTimer=0;
+function autoEnd(){clearTimeout(endTimer);if(!recording||!race||race.phase!=='running'||marks.length<want())return;const id=raceId;
+ endTimer=setTimeout(()=>{if(id===raceId&&recording&&marks.length>=want()){$('end').onclick();$('fmsg').textContent='Race ended: '+marks.length+' of '+want()+' runners finished.'}},1200)}
 function addMark(t){if(marks.length>=10)return;const names=(race.names||'').split(',').map(s=>s.trim()).filter(Boolean);
  marks.push({t,name:names[marks.length]||'Runner '+(marks.length+1)});sel=marks.length-1;
  $('photo').hidden=false;list();setTimeout(draw,700);draw();
- if(marks.length===1){writeRace({...race,first:Math.round(elapsedAt(t))});$('fmsg').textContent='FINISH! Tap End race when everyone has crossed.';$('fclock').textContent=fmt(elapsedAt(t));$('fclock').classList.add('flash');navigator.vibrate&&navigator.vibrate(200)}}
-$('mark').onclick=()=>{if(race&&raceOff!==null)addMark(now())};
+ if(marks.length===1){writeRace({...race,first:Math.round(elapsedAt(t))});$('fmsg').textContent='FINISH! Tap End race when everyone has crossed.';$('fclock').textContent=fmt(elapsedAt(t));$('fclock').classList.add('flash');navigator.vibrate&&navigator.vibrate(200)}autoEnd()}
+$('mark').onclick=()=>{if(race&&raceOff!==null&&marks.length<want())addMark(now())};
 $('end').onclick=()=>{recording=false;$('end').disabled=$('mark').disabled=true;$('photo').hidden=false;writeRace({...race,phase:'done'});list();draw()};
 
 /* ---------- photo strip ---------- */
