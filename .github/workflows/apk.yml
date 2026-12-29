@@ -1,0 +1,139 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/apk.yml']
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir -p app
+          M=app/src/main
+          mkdir -p $M/java/in/sprint/link
+          cat > settings.gradle <<'E'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          E
+          echo "plugins { id 'com.android.application' version '8.7.3' apply false }" > build.gradle
+          cat > app/build.gradle <<'E'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'in.sprint.link'
+            compileSdk 35
+            defaultConfig { applicationId 'in.sprint.link'; minSdk 26; targetSdk 34 }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          E
+          cat > $M/AndroidManifest.xml <<'E'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.CAMERA"/>
+            <uses-permission android:name="android.permission.VIBRATE"/>
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="Sprint Timer Link" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          E
+          cat > $M/java/in/sprint/link/MainActivity.java <<'E'
+          package in.sprint.link;
+          import android.app.*;
+          import android.content.*;
+          import android.net.Uri;
+          import android.os.*;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.view.WindowManager;
+          import android.webkit.*;
+          import android.widget.Toast;
+          import java.io.OutputStream;
+          import java.util.regex.*;
+
+          public class MainActivity extends Activity {
+            static final String BASE = "https://pawarpadmabhushan.github.io/sprint-web/";
+            static final String START = BASE + "?db=https%3A%2F%2Fsprint-171e4-default-rtdb.asia-southeast1.firebasedatabase.app";
+            static final String SAVER = "if(!window.__s){window.__s=1;var c=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){var n=this.download;if(n&&this.href.indexOf('blob:')===0){fetch(this.href).then(function(r){return r.blob()}).then(function(b){var f=new FileReader();f.onload=function(){SprintApp.save(n,f.result.split(',')[1])};f.readAsDataURL(b)})}else c.call(this)}}";
+            WebView web;
+            String offered = "";
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              web = new WebView(this);
+              setContentView(web);
+              WebSettings s = web.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+              web.addJavascriptInterface(new Saver(), "SprintApp");
+              web.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  String u = r.getUrl().toString();
+                  if (u.startsWith(BASE)) return false;
+                  try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception e) { toast("App nahi mila"); }
+                  return true;
+                }
+                @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript(SAVER, null); }
+                @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                  if (r.isForMainFrame()) v.loadDataWithBaseURL(null, "<h2 style='text-align:center;margin-top:40%'>Internet nahi hai<br><br><a href='" + START + "'>Dobara try karein</a></h2>", "text/html", "utf-8", null);
+                }
+              });
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override public void onPermissionRequest(PermissionRequest r) {
+                  runOnUiThread(() -> r.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE}));
+                }
+              });
+              if (checkSelfPermission(android.Manifest.permission.CAMERA) != 0)
+                requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 1);
+              web.loadUrl(START);
+            }
+
+            @Override public void onWindowFocusChanged(boolean focus) {
+              super.onWindowFocusChanged(focus);
+              if (!focus) return;
+              ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+              ClipData d = cm.getPrimaryClip();
+              if (d == null || d.getItemCount() == 0 || d.getItemAt(0).getText() == null) return;
+              Matcher m = Pattern.compile(Pattern.quote(BASE) + "\\?r=\\S+#finish-\\d{4}").matcher(d.getItemAt(0).getText().toString());
+              if (!m.find()) return;
+              final String link = m.group();
+              if (link.equals(offered)) return;
+              offered = link;
+              if (web.getUrl() != null && web.getUrl().endsWith("#start-" + link.substring(link.length() - 4))) return;
+              new AlertDialog.Builder(this).setTitle("Race link mila")
+                .setMessage("Kya ye phone FINISH phone banana hai?")
+                .setPositiveButton("Haan", (x, y) -> web.loadUrl(link))
+                .setNegativeButton("Nahi", null).show();
+            }
+
+            @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+
+            void toast(String t) { runOnUiThread(() -> Toast.makeText(this, t, Toast.LENGTH_LONG).show()); }
+
+            class Saver {
+              @JavascriptInterface public void save(String name, String data) {
+                if (Build.VERSION.SDK_INT < 29) { toast("Is Android par save nahi hota, screenshot lein"); return; }
+                try {
+                  ContentValues v = new ContentValues();
+                  v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                  Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                  try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(Base64.decode(data, Base64.DEFAULT)); }
+                  toast("Downloads folder me save hua: " + name);
+                } catch (Exception e) { toast("Save nahi hua"); }
+              }
+            }
+          }
+          E
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: SprintTimer-apk, path: app/build/outputs/apk/debug/app-debug.apk }
